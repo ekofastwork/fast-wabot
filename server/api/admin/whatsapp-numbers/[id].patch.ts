@@ -4,6 +4,7 @@ import { useDb } from '../../../db'
 import { whatsappConnections } from '../../../db/schema'
 import { inspectWhatsAppConnection, subscribeWhatsAppAccount } from '../../../services/whatsapp-connection'
 import { canRegisterCandidate } from '../../../services/whatsapp-candidate-policy'
+import { tokenForConnection } from '../../../services/whatsapp-route-token'
 import { routeFor } from '../../../services/whatsapp-routing'
 
 export default defineEventHandler(async (event) => {
@@ -23,7 +24,8 @@ export default defineEventHandler(async (event) => {
     await db.update(whatsappConnections).set({ enabled: false }).where(eq(whatsappConnections.id, id))
     return { enabled: false }
   }
-  const target = { ...config, whatsappBusinessAccountId: row.wabaId, whatsappPhoneNumberId: row.phoneNumberId }
+  if (row.onboardingStatus && row.onboardingStatus !== 'connected') throw createError({ statusCode: 409, statusMessage: 'Complete Coexistence onboarding first' })
+  const target = { ...config, whatsappAccessToken: tokenForConnection(row, config), whatsappBusinessAccountId: row.wabaId, whatsappPhoneNumberId: row.phoneNumberId }
   const status = await inspectWhatsAppConnection(target)
   if (!canRegisterCandidate(status) || Object.values(status.errors).some(error => error?.code === 131031)) throw createError({ statusCode: 422, statusMessage: 'Meta candidate verification did not pass' })
   // Subscribe only when the admin explicitly activates this candidate; never unsubscribe the original WABA.
@@ -34,3 +36,4 @@ export default defineEventHandler(async (event) => {
   await db.update(whatsappConnections).set({ enabled: true, coexistence: status.coexistence }).where(eq(whatsappConnections.id, id))
   return { enabled: true }
 })
+

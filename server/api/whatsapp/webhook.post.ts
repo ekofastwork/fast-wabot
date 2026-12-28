@@ -8,6 +8,7 @@ import { sendOutboxItem } from '../../services/outbox'
 import { generateReply } from '../../services/agent'
 import { findRoute, matchesRoute, routeFor, type WhatsAppRoute } from '../../services/whatsapp-routing'
 import { getActiveRoutes } from '../../services/whatsapp-active-routes'
+import { disconnectWaba, drainSync, enqueueSync } from '../../services/whatsapp-coexistence-sync'
 import { markAsRead, verifyWebhookSignature } from '../../services/whatsapp'
 
 // How much recent conversation the agent sees per turn
@@ -34,9 +35,21 @@ export default defineEventHandler(async (event) => {
   for (const entry of payload.entry ?? []) {
     if (!entry || !Array.isArray(entry.changes)) continue
     for (const change of entry.changes) {
-      if (!change || !change.value || change.field !== 'messages') {
+      if (!change || !change.value) continue
+      if (change.field === 'account_update') {
+        const update = change.value as { event?: string, waba_info?: { waba_id?: string } }
+        if (update.event === 'PARTNER_REMOVED' && entry.id && (!update.waba_info?.waba_id || update.waba_info.waba_id === entry.id)) await disconnectWaba(entry.id)
         continue
       }
+      if (['history', 'smb_app_state_sync', 'smb_message_echoes'].includes(change.field)) {
+        const syncRoute = findRoute(knownRoutes, entry.id, change.value.metadata?.phone_number_id)
+        if (syncRoute) {
+          await enqueueSync(syncRoute, change.field, change.value)
+          await drainSync(10).catch(() => console.warn('[coexistence] pending queued events'))
+        }
+        continue
+      }
+      if (change.field !== 'messages') continue
       const route = findRoute(knownRoutes, entry.id, change.value.metadata?.phone_number_id)
         ?? findRoute(routes, entry.id, change.value.metadata?.phone_number_id)
       if (!route) {
@@ -47,7 +60,13 @@ export default defineEventHandler(async (event) => {
         await handleDeliveryStatus(status, route)
       }
       // Disabled routes can still report delivery receipts, but never trigger new replies.
-      if (!findRoute(routes, route.wabaId, route.phoneNumberId)) continue
+      if (!findRoute(routes, route.wabaId, route.phoneNumberId)) {
+        if (change.value.messages?.length) {
+          await enqueueSync(route, 'messages', change.value)
+          await drainSync(10).catch(() => console.warn('[coexistence] pending queued events'))
+        }
+        continue
+      }
       for (const message of change.value.messages ?? []) {
         const contactName = change.value.contacts?.find(contact => contact.wa_id === message.from)?.profile?.name
         // Never fail the whole webhook over one message: Meta would retry
@@ -197,3 +216,4 @@ async function handleMessage(message: WhatsAppIncomingMessage, contactName: stri
   }
   await readReceipt
 }
+

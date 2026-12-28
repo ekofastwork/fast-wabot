@@ -1,3 +1,4 @@
+import { tokenForPhone } from './whatsapp-route-token'
 import { Buffer } from 'node:buffer'
 import { createHmac, timingSafeEqual } from 'node:crypto'
 
@@ -40,7 +41,7 @@ export interface WhatsAppWebhookPayload {
     changes?: {
       field: string
       value: {
-        metadata?: { phone_number_id?: string }
+        metadata?: { phone_number_id?: string, display_phone_number?: string }
         contacts?: { wa_id: string, profile?: { name?: string } }[]
         messages?: WhatsAppIncomingMessage[]
         statuses?: WhatsAppDeliveryStatus[]
@@ -64,11 +65,13 @@ export function verifyWebhookSignature(rawBody: string, signatureHeader: string 
 
 async function callGraphApi(path: string, body: Record<string, unknown>, phoneNumberId?: string) {
   const config = useRuntimeConfig()
-  return $fetch<{ messages?: { id: string }[] }>(`${GRAPH_API_URL}/${phoneNumberId ?? config.whatsappPhoneNumberId}/${path}`, {
+  const phone = String(phoneNumberId ?? config.whatsappPhoneNumberId)
+  const token = await tokenForPhone(phone)
+  return $fetch<{ messages?: { id: string }[] }>(`${GRAPH_API_URL}/${phone}/${path}`, {
     method: 'POST',
     retry: 0,
     timeout: 15000,
-    headers: { Authorization: `Bearer ${config.whatsappAccessToken}` },
+    headers: { Authorization: `Bearer ${token}` },
     body,
   })
 }
@@ -187,3 +190,4 @@ export async function markAsRead(messageId: string, phoneNumberId?: string) {
     // Read receipts are cosmetic — never fail the webhook over them
   })
 }
+
