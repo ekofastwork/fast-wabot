@@ -4,9 +4,10 @@ import { customers, messages } from '../../db/schema'
 
 export default defineEventHandler(async (event) => {
   await requireAdmin(event)
-  const db = useDb()
-
-  return db.select({
+  setResponseHeader(event, 'Cache-Control', 'private, no-store')
+  try {
+    const db = useDb()
+    return await db.select({
     id: customers.id,
     waId: customers.waId,
     name: customers.name,
@@ -17,4 +18,10 @@ export default defineEventHandler(async (event) => {
     .leftJoin(messages, eq(messages.customerId, customers.id))
     .groupBy(customers.id)
     .orderBy(desc(max(messages.createdAt)))
+  }
+  catch {
+    // Do not disclose query text, customer data or database credentials.
+    console.error('[conversations] database read failed')
+    throw createError({ statusCode: 503, statusMessage: 'Conversation database unavailable' })
+  }
 })
