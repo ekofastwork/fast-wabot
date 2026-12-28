@@ -1,12 +1,13 @@
 import type { ModelMessage } from 'ai'
 import type { OutgoingInteractive, WhatsAppIncomingMessage, WhatsAppWebhookPayload, WhatsAppDeliveryStatus } from '../../services/whatsapp'
-import { and, asc, eq, inArray, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, or, sql } from 'drizzle-orm'
 import { useDb } from '../../db'
 import { customers, messages, whatsappOutbox } from '../../db/schema'
 import { retryDeadline } from '../../services/delivery-policy'
 import { sendOutboxItem } from '../../services/outbox'
 import { generateReply } from '../../services/agent'
-import { matchesRoute, routeFor, type WhatsAppRoute } from '../../services/whatsapp-routing'
+import { findRoute, matchesRoute, routeFor, type WhatsAppRoute } from '../../services/whatsapp-routing'
+import { getActiveRoutes } from '../../services/whatsapp-active-routes'
 import { markAsRead, verifyWebhookSignature } from '../../services/whatsapp'
 
 // How much recent conversation the agent sees per turn
@@ -22,28 +23,36 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 401, statusMessage: 'Invalid signature' })
   }
 
-  const payload = JSON.parse(rawBody) as WhatsAppWebhookPayload
-  const route = routeFor(config.whatsappBusinessAccountId, config.whatsappPhoneNumberId)
+  let payload: WhatsAppWebhookPayload
+  try { payload = JSON.parse(rawBody) as WhatsAppWebhookPayload } catch { throw createError({ statusCode: 400, statusMessage: 'Invalid JSON' }) }
+  if (payload?.object !== 'whatsapp_business_account' || !Array.isArray(payload.entry)) throw createError({ statusCode: 400, statusMessage: 'Invalid webhook payload' })
+  const [routes, knownRoutes] = await Promise.all([getActiveRoutes(), getActiveRoutes(true)])
+  const primary = routeFor(config.whatsappBusinessAccountId, config.whatsappPhoneNumberId)
   // Do not log raw webhook payloads: they contain customer phone numbers and messages.
   console.log('[webhook] received event with %d entries', payload.entry?.length ?? 0)
 
   for (const entry of payload.entry ?? []) {
-    for (const change of entry.changes ?? []) {
-      if (change.field !== 'messages') {
+    if (!entry || !Array.isArray(entry.changes)) continue
+    for (const change of entry.changes) {
+      if (!change || !change.value || change.field !== 'messages') {
         continue
       }
-      if (!route || !matchesRoute(route, entry.id, change.value.metadata?.phone_number_id)) {
+      const route = findRoute(knownRoutes, entry.id, change.value.metadata?.phone_number_id)
+        ?? findRoute(routes, entry.id, change.value.metadata?.phone_number_id)
+      if (!route) {
         console.warn('[webhook] ignored message event for unconfigured account')
         continue
       }
       for (const status of change.value.statuses ?? []) {
         await handleDeliveryStatus(status, route)
       }
+      // Disabled routes can still report delivery receipts, but never trigger new replies.
+      if (!findRoute(routes, route.wabaId, route.phoneNumberId)) continue
       for (const message of change.value.messages ?? []) {
         const contactName = change.value.contacts?.find(contact => contact.wa_id === message.from)?.profile?.name
         // Never fail the whole webhook over one message: Meta would retry
         // the batch and other customers would get duplicate processing.
-        await handleMessage(message, contactName, route).catch(() => {
+        await handleMessage(message, contactName, route, matchesRoute(primary, route.wabaId, route.phoneNumberId)).catch(() => {
           console.error('[webhook] message processing failed')
         })
       }
@@ -124,11 +133,11 @@ function describeInteractive(message: OutgoingInteractive) {
   return `${message.text}\n[Menu "${message.buttonLabel}": ${message.items.map(item => item.title).join(' | ')}]`
 }
 
-async function handleMessage(message: WhatsAppIncomingMessage, contactName: string | undefined, route: WhatsAppRoute) {
+async function handleMessage(message: WhatsAppIncomingMessage, contactName: string | undefined, route: WhatsAppRoute, includeLegacy: boolean) {
 
   // Fire immediately so the customer sees the blue ticks and typing indicator
   // right away; it runs in parallel with the work below (and never throws)
-  const readReceipt = markAsRead(message.id)
+  const readReceipt = markAsRead(message.id, route.phoneNumberId)
 
   const userContent = extractUserContent(message)
 
@@ -147,6 +156,7 @@ async function handleMessage(message: WhatsAppIncomingMessage, contactName: stri
       role: 'user',
       content: userContent ?? '[Pesan non-teks]',
       waMessageId: message.id,
+      wabaId: route.wabaId, phoneNumberId: route.phoneNumberId,
     })
     .onConflictDoNothing({ target: messages.waMessageId })
     .returning({ id: messages.id })
@@ -158,7 +168,7 @@ async function handleMessage(message: WhatsAppIncomingMessage, contactName: stri
 
   const history = await db.select({ role: messages.role, content: messages.content })
     .from(messages)
-    .where(eq(messages.customerId, customer!.id))
+     .where(and(eq(messages.customerId, customer!.id), includeLegacy ? or(and(eq(messages.wabaId, route.wabaId), eq(messages.phoneNumberId, route.phoneNumberId)), and(isNull(messages.wabaId), isNull(messages.phoneNumberId))) : and(eq(messages.wabaId, route.wabaId), eq(messages.phoneNumberId, route.phoneNumberId))))
     .orderBy(asc(messages.createdAt), asc(messages.id))
     .then(rows => rows.slice(-HISTORY_LIMIT))
 
@@ -176,7 +186,7 @@ async function handleMessage(message: WhatsAppIncomingMessage, contactName: stri
     ...reply.interactive,
   ]
   const [, queued] = await db.batch([
-    db.insert(messages).values({ customerId: customer!.id, role: 'assistant', content: historyContent }),
+    db.insert(messages).values({ customerId: customer!.id, role: 'assistant', content: historyContent, wabaId: route.wabaId, phoneNumberId: route.phoneNumberId }),
     db.insert(whatsappOutbox).values(parts.map((part, position) => ({
       inboundId: inserted[0]!.id, customerId: customer!.id, position,
       payload: { ...part, routing: route }, retryUntil: retryDeadline(message.timestamp),

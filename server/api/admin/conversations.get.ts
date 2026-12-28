@@ -1,10 +1,13 @@
-import { count, desc, eq, max } from 'drizzle-orm'
+import { count, desc, eq, isNull, max } from 'drizzle-orm'
 import { useDb } from '../../db'
 import { customers, messages } from '../../db/schema'
 
 export default defineEventHandler(async (event) => {
   await requireAdmin(event)
   setResponseHeader(event, 'Cache-Control', 'private, no-store')
+  const phone = getQuery(event).phone
+  if (phone !== undefined && (typeof phone !== 'string' || (phone !== 'all' && phone !== 'legacy' && !/^\d{5,30}$/.test(phone)))) throw createError({ statusCode: 400, statusMessage: 'Invalid phone filter' })
+  const filter = phone === 'legacy' ? isNull(messages.phoneNumberId) : typeof phone === 'string' && phone !== 'all' ? eq(messages.phoneNumberId, phone) : undefined
   try {
     const db = useDb()
     return await db.select({
@@ -16,6 +19,7 @@ export default defineEventHandler(async (event) => {
   })
     .from(customers)
     .leftJoin(messages, eq(messages.customerId, customers.id))
+    .where(filter)
     .groupBy(customers.id)
     .orderBy(desc(max(messages.createdAt)))
   }

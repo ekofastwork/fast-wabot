@@ -34,6 +34,8 @@ export const messages = pgTable('messages', {
   content: text('content').notNull(),
   // Meta redelivers webhooks; the unique constraint lets us drop duplicates
   waMessageId: varchar('wa_message_id', { length: 128 }).unique(),
+  wabaId: varchar('waba_id', { length: 30 }),
+  phoneNumberId: varchar('phone_number_id', { length: 30 }),
   createdAt: timestamp('created_at').notNull().defaultNow(),
 })
 
@@ -98,5 +100,6 @@ export const whatsappConnections = pgTable('whatsapp_connections', {
   wabaId: varchar('waba_id', { length: 30 }).notNull(),
   phoneNumberId: varchar('phone_number_id', { length: 30 }).notNull().unique(),
   coexistence: boolean('coexistence'),
+  enabled: boolean('enabled').notNull().default(false),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 })

@@ -13,3 +13,7 @@ export function matchesRoute(route: WhatsAppRoute | null, waba: unknown, phone: 
 export function outboxMatchesRoute(route: WhatsAppRoute | null, payload: { routing?: WhatsAppRoute } | null | undefined): boolean {
   return matchesRoute(route,payload?.routing?.wabaId,payload?.routing?.phoneNumberId)
 }
+
+export function findRoute(routes: readonly WhatsAppRoute[], waba: unknown, phone: unknown): WhatsAppRoute | null {
+  return routes.find(route => matchesRoute(route, waba, phone)) ?? null
+}
