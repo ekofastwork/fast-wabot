@@ -123,3 +123,10 @@ export const whatsappCoexistenceEvents = pgTable('whatsapp_coexistence_events', 
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   processedAt: timestamp('processed_at', { withTimezone: true }),
 })
+
+
+/** Persistent switch allowing an administrator to disconnect the env-configured primary route. */
+export const whatsappPrimaryControl = pgTable('whatsapp_primary_control', {
+  id: integer('id').primaryKey(),
+  disabled: boolean('disabled').notNull().default(false),
+})
