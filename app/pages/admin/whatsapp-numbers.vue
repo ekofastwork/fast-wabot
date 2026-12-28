@@ -27,8 +27,8 @@ async function finishSignup() {
   const body = { code, ...assets }
   code = ''; assets = null; clearTimeout(signupTimer)
   try {
-    const result = await $fetch<{ onboardingStatus: string }>('/api/admin/whatsapp-coexistence/signup', { method: 'POST', body })
-    syncNotice.value = result.onboardingStatus === 'connected' ? 'Nomor terhubung; permintaan sinkronisasi diproses Meta. Aktifkan bot secara terpisah.' : 'Nomor terverifikasi. Lanjutkan onboarding untuk menyelesaikan langganan webhook.'
+    const result = await $fetch<{ onboardingStatus: string, verificationIssues?: string[] }>('/api/admin/whatsapp-coexistence/signup', { method: 'POST', body })
+    syncNotice.value = result.onboardingStatus === 'pending_verification' ? 'Token tersimpan aman. Verifikasi Meta belum selesai: ' + (result.verificationIssues || []).join('; ') + '. Gunakan Periksa ulang verifikasi, tanpa signup ulang.' : result.onboardingStatus === 'connected' ? 'Nomor terhubung; permintaan sinkronisasi diproses Meta. Aktifkan bot secara terpisah.' : 'Nomor terverifikasi. Lanjutkan onboarding untuk menyelesaikan langganan webhook.'
     await refresh()
   } catch (e: any) { sdkFailure.value = e?.data?.statusMessage || 'Signup belum berhasil. Periksa konfigurasi Meta dan daftar nomor.'; await refresh() }
   finally { stopSignup() }
@@ -90,7 +90,7 @@ async function processSync() {
 }
 async function resumeSignup(id: number) {
   syncBusy.value = true; sdkFailure.value = ''
-  try { await $fetch('/api/admin/whatsapp-coexistence/resume', { method: 'POST', body: { id } }); await refresh(); syncNotice.value = 'Status onboarding diperbarui.' }
+  try { const result = await $fetch<{ onboardingStatus: string, verificationIssues?: string[] }>('/api/admin/whatsapp-coexistence/resume', { method: 'POST', body: { id } }); await refresh(); syncNotice.value = result.onboardingStatus === 'pending_verification' ? 'Verifikasi Meta masih tertunda: ' + (result.verificationIssues || []).join('; ') : 'Status onboarding diperbarui.' }
   catch { sdkFailure.value = 'Onboarding belum selesai. Periksa koneksi Meta.' }
   finally { syncBusy.value = false }
 }
@@ -185,7 +185,7 @@ async function toggleNumber(item: Candidate) {
         <div v-if="item.onboardingStatus" class="mt-2 text-sm space-y-1">
           <p>Onboarding: {{ item.onboardingStatus }}</p>
           <p>Kontak: {{ item.contactsSyncStatus || 'Belum diminta' }} · Riwayat: {{ item.historySyncStatus || 'Belum diminta' }}<span v-if="item.syncProgress != null"> · Progress Meta: {{ item.syncProgress }}%</span></p>
-          <UButton v-if="item.onboardingStatus === 'verified' || (item.onboardingStatus === 'connected' && (!item.contactsSyncStatus || !item.historySyncStatus))" size="sm" variant="outline" :loading="syncBusy" @click="resumeSignup(item.id)">Lanjutkan onboarding</UButton>
+          <UButton v-if="['pending_verification', 'verified'].includes(item.onboardingStatus || '') || (item.onboardingStatus === 'connected' && (!item.contactsSyncStatus || !item.historySyncStatus))" size="sm" variant="outline" :loading="syncBusy" @click="resumeSignup(item.id)">{{ item.onboardingStatus === 'pending_verification' ? 'Periksa ulang verifikasi' : 'Lanjutkan onboarding' }}</UButton>
         </div>
         <UButton class="mt-2" size="sm" :color="item.enabled ? 'neutral' : 'primary'" variant="outline" :loading="toggling === item.id" :disabled="toggling !== null || (!!item.onboardingStatus && item.onboardingStatus !== 'connected' && !item.enabled)" @click="toggleNumber(item)">{{ item.enabled ? 'Nonaktifkan' : 'Aktifkan routing' }}</UButton>
       </div>

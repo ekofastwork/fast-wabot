@@ -9,7 +9,7 @@ export async function enqueueSync(route: WhatsAppRoute, field: string, value: un
   const db = useDb()
   const [row] = await db.select({ status: whatsappConnections.onboardingStatus, enabled: whatsappConnections.enabled })
     .from(whatsappConnections).where(and(eq(whatsappConnections.wabaId, route.wabaId), eq(whatsappConnections.phoneNumberId, route.phoneNumberId))).limit(1)
-  if (!row?.status || row.status === 'disconnected') return
+  if (!row?.status || !['verified', 'connected'].includes(row.status)) return
   const normalized = normalizeSync(field, value)
   // Keep only the normalized data; chunks are bounded for set-based SQL processing.
   const chunks = []

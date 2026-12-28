@@ -114,3 +114,21 @@ test('unsupported coexistence fields do not break existing connection checks', a
   assert.equal(result.canSubscribe,true)
   assert.equal(result.errors.coexistence?.code,100)
 })
+
+test('v5 onboarding uses Graph v27 for all reads and WABA subscription', async (t) => {
+  let subscribed = false
+  t.mock.method(globalThis, 'fetch', async (url: URL, options: RequestInit) => {
+    assert.ok(url.pathname.startsWith('/v27.0/'), url.pathname)
+    if (url.pathname.endsWith('debug_token')) return Response.json({data:{is_valid:true,app_id:cfg.whatsappAppId,scopes:['whatsapp_business_management','whatsapp_business_messaging']}})
+    if (url.pathname.endsWith('phone_numbers')) return Response.json({data:[{id:cfg.whatsappPhoneNumberId}]})
+    if (url.searchParams.get('fields') === 'is_on_biz_app,platform_type') return Response.json({is_on_biz_app:true,platform_type:'CLOUD_API'})
+    if (url.pathname.endsWith(cfg.whatsappPhoneNumberId)) return Response.json({id:cfg.whatsappPhoneNumberId})
+    if (options.method === 'POST') { subscribed = true; return Response.json({success:true}) }
+    return Response.json({data:subscribed ? [{whatsapp_business_api_data:{id:cfg.whatsappAppId}}] : []})
+  })
+  const graph = 'https://graph.facebook.com/v27.0'
+  const status = await inspectWhatsAppConnection(cfg, graph)
+  assert.equal(status.coexistence,true)
+  assert.equal(status.phoneLinkedNormal,true)
+  assert.equal((await subscribeWhatsAppAccount(cfg,graph)).verified,true)
+})
