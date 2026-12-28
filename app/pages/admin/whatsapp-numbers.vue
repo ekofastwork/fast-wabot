@@ -2,7 +2,7 @@
 definePageMeta({ layout: 'admin', middleware: 'admin' })
 type Route = { wabaId: string, phoneNumberId: string }
 type Candidate = Route & { id: number, label: string, coexistence: boolean | null, enabled: boolean, createdAt: string, onboardingStatus?: string, contactsSyncStatus?: string, historySyncStatus?: string, syncProgress?: number }
-type Registry = { active: Route | null, candidates: Candidate[], registryReady: boolean }
+type Registry = { active: Route | null, candidates: Candidate[], registryReady: boolean, primaryDisabled?: boolean }
 const { data, status, error, refresh } = useFetch<Registry>('/api/admin/whatsapp-numbers', { lazy: true })
 type SignupConfig = { appId: string, configId: string, configured: boolean, ready: boolean, missingFields: string[], callbackMatches: boolean }
 const { data: signup, refresh: refreshSignup } = useFetch<SignupConfig>('/api/admin/whatsapp-coexistence/config', { lazy: true })
@@ -119,6 +119,13 @@ async function addNumber() {
       code === 409 ? 'Nomor sudah aktif atau tersimpan.' : code === 503 ? 'Database daftar nomor belum siap. Coba lagi setelah migrasi.' : 'Gagal menyimpan nomor. Periksa sesi dan masukan.'
   } finally { busy.value = false }
 }
+async function deletePrimary() {
+  if (toggling.value !== null || !window.confirm('Lepas nomor utama dari FAST WABOT STORE? Bot akan berhenti menerima dan mengirim WhatsApp melalui nomor ini. Nomor dan akun Meta tidak dihapus.')) return
+  toggling.value = -1; notice.value = ''; failure.value = ''
+  try { await $fetch('/api/admin/whatsapp-primary', { method: 'DELETE', body: {} }); await refresh(); notice.value = 'Nomor utama berhasil dilepas dari aplikasi. Koneksi Meta tetap ada.' }
+  catch { failure.value = 'Nomor utama belum berhasil dilepas. Pastikan migrasi database sudah diterapkan lalu muat ulang.' }
+  finally { toggling.value = null }
+}
 async function deleteNumber(item: Candidate) {
   if (toggling.value !== null || !window.confirm('Hapus nomor ' + item.label + ' (' + item.phoneNumberId + ') dari daftar terdaftar? Data koneksi tersimpan untuk nomor ini akan dihapus.')) return
   toggling.value = item.id
@@ -156,8 +163,9 @@ async function toggleNumber(item: Candidate) {
     <UCard v-if="data?.active">
       <div class="flex justify-between items-center gap-2"><h2 class="font-semibold">Nomor aktif</h2><UBadge color="success">Routing aktif</UBadge></div>
       <dl class="mt-3 grid gap-2 text-sm sm:grid-cols-2"><div><dt class="text-muted">WABA ID</dt><dd class="break-all">{{ data.active.wabaId }}</dd></div><div><dt class="text-muted">Phone Number ID</dt><dd class="break-all">{{ data.active.phoneNumberId }}</dd></div></dl>
-      <UButton class="mt-3" to="/admin/whatsapp" variant="outline" size="sm">Diagnostik koneksi</UButton>
+      <div class="mt-3 flex flex-wrap gap-2"><UButton to="/admin/whatsapp" variant="outline" size="sm">Diagnostik koneksi</UButton><UButton color="error" variant="soft" size="sm" icon="i-lucide-trash-2" :loading="toggling === -1" :disabled="toggling !== null" @click="deletePrimary">Hapus Nomor Utama</UButton></div>
     </UCard>
+    <UAlert v-else-if="data?.primaryDisabled" color="warning" title="Nomor utama sudah dilepas" description="Aplikasi tidak menggunakan nomor utama dari konfigurasi. Nomor Meta tetap terdaftar dan dapat disambungkan kembali melalui pengaturan server." />
     <UCard>
       <h2 class="font-semibold text-lg">Hubungkan WhatsApp Business di HP</h2>
       <p class="mt-1 text-sm text-muted">Embedded Signup v5 · Coexistence. Login Meta, pilih nomor WhatsApp Business yang sudah digunakan, lalu ikuti instruksi di HP. Jangan hapus akun atau aplikasi WhatsApp Business. Izinkan berbagi kontak dan riwayat jika diminta.</p>
