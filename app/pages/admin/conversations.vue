@@ -4,7 +4,10 @@ import { shallowRef, watch } from 'vue'
 
 definePageMeta({ layout: 'admin', middleware: 'admin' })
 
-const { data: conversations, status, error, refresh } = useFetch<Conversation[]>('/api/admin/conversations', { lazy: true })
+const filterPhone = shallowRef('all')
+const { data: registry } = useFetch<{ active: { phoneNumberId: string } | null, candidates: { phoneNumberId: string, label: string }[] }>('/api/admin/whatsapp-numbers', { lazy: true })
+const phoneOptions = computed(() => [{ label: 'Semua nomor', value: 'all' }, ...(registry.value?.active ? [{label:'Nomor utama · ' + registry.value.active.phoneNumberId, value:registry.value.active.phoneNumberId}] : []), ...(registry.value?.candidates ?? []).filter(item => item.phoneNumberId !== registry.value?.active?.phoneNumberId).map(item => ({label:item.label + ' · ' + item.phoneNumberId, value:item.phoneNumberId})), { label:'Riwayat lama (nomor tidak tercatat)',value:'legacy' }])
+const { data: conversations, status, error, refresh } = useFetch<Conversation[]>('/api/admin/conversations', { lazy: true, query: { phone: filterPhone } })
 
 const listError = computed(() => error.value?.statusCode === 503
   ? 'Database percakapan belum siap atau tidak dapat diakses. Periksa koneksi database, lalu muat ulang.'
@@ -30,7 +33,8 @@ async function retry(item: OutboxItem) {
   finally { retrying.value = null; refreshKey.value++ }
 }
 
-watch([selectedId, refreshKey], async ([id], _prev, onCleanup) => {
+watch(filterPhone, () => { selectedId.value = null })
+watch([selectedId, refreshKey, filterPhone], async ([id], _prev, onCleanup) => {
   threadError.value = ''
   messages.value = []
   outbox.value = []
@@ -46,8 +50,8 @@ watch([selectedId, refreshKey], async ([id], _prev, onCleanup) => {
   loadingThread.value = true
   try {
     const [thread, deliveries] = await Promise.all([
-      $fetch<ChatMessage[]>(`/api/admin/conversations/${id}`),
-      $fetch<OutboxItem[]>(`/api/admin/conversations/${id}/outbox`),
+      $fetch<ChatMessage[]>(`/api/admin/conversations/${id}`, { query: { phone: filterPhone.value } }),
+      $fetch<OutboxItem[]>(`/api/admin/conversations/${id}/outbox`, { query: { phone: filterPhone.value } }),
     ])
     if (!cancelled) {
       messages.value = thread
@@ -72,6 +76,7 @@ watch([selectedId, refreshKey], async ([id], _prev, onCleanup) => {
       <UButton icon="i-lucide-refresh-cw" color="neutral" variant="outline"  :loading="status === 'pending'" @click="refreshAll">Muat ulang</UButton>
     </div>
 
+    <div class="mb-4 flex flex-wrap items-center gap-3"><label for="phone-filter" class="text-sm font-medium">Nomor WhatsApp</label><select id="phone-filter" v-model="filterPhone" class="rounded-md border border-default bg-default px-3 py-2 text-sm max-w-full"><option v-for="option in phoneOptions" :key="option.value" :value="option.value">{{ option.label }}</option></select></div>
     <div class="grid items-start gap-4 md:grid-cols-[280px_1fr]">
       <UCard v-if="status === 'error'">
         <p role="alert" class="text-sm text-error">{{ listError }}</p>
@@ -127,7 +132,7 @@ watch([selectedId, refreshKey], async ([id], _prev, onCleanup) => {
               </div>
               <p class="text-xs text-muted">Percobaan: {{ item.attempts }}<span v-if="item.errorCode"> · Kode Meta: {{ item.errorCode }}</span></p>
               <p v-if="item.status === 'delivery_failed'" class="text-sm text-error">Meta melaporkan kegagalan pengiriman. Periksa kode Meta sebelum mengirim ulang.</p>
-              <p v-if="!item.routingMatches && ['queued','failed'].includes(item.status)" class="text-xs text-muted">Kirim ulang diblokir: nomor asal berbeda atau belum tercatat.</p>
+              <p v-if="!item.routingMatches && ['queued','failed'].includes(item.status)" class="text-xs text-muted">Kirim ulang diblokir: nomor asal tidak aktif atau belum tercatat.</p>
               <p class="text-sm whitespace-pre-wrap break-words mt-1">{{ item.text }}</p>
             </div>
           </UCard>

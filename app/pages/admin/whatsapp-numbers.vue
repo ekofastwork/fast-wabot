@@ -1,13 +1,14 @@
 <script setup lang="ts">
 definePageMeta({ layout: 'admin', middleware: 'admin' })
 type Route = { wabaId: string, phoneNumberId: string }
-type Candidate = Route & { id: number, label: string, coexistence: boolean | null, createdAt: string }
+type Candidate = Route & { id: number, label: string, coexistence: boolean | null, enabled: boolean, createdAt: string }
 type Registry = { active: Route | null, candidates: Candidate[], registryReady: boolean }
 const { data, status, error, refresh } = useFetch<Registry>('/api/admin/whatsapp-numbers', { lazy: true })
 const label = ref('')
 const wabaId = ref('')
 const phoneNumberId = ref('')
 const busy = ref(false)
+const toggling = ref<number | null>(null)
 const notice = ref('')
 const failure = ref('')
 const valid = computed(() => label.value.trim().length > 0 && label.value.trim().length <= 100 && /^\d{5,30}$/.test(wabaId.value.trim()) && /^\d{5,30}$/.test(phoneNumberId.value.trim()))
@@ -27,6 +28,18 @@ async function addNumber() {
     failure.value = code === 422 ? 'Meta tidak dapat memverifikasi nomor, WABA atau izin token saat ini. Periksa ID dan akses di WhatsApp Manager.' :
       code === 409 ? 'Nomor sudah aktif atau tersimpan.' : code === 503 ? 'Database daftar nomor belum siap. Coba lagi setelah migrasi.' : 'Gagal menyimpan nomor. Periksa sesi dan masukan.'
   } finally { busy.value = false }
+}
+async function toggleNumber(item: Candidate) {
+  if (toggling.value !== null || !window.confirm(item.enabled ? 'Nonaktifkan routing bot untuk nomor ini? Pengiriman yang sedang diproses mungkin tetap selesai.' : 'Aktifkan routing dan balasan AI untuk nomor ini? Aplikasi akan berlangganan webhook WABA bila diperlukan.')) return
+  toggling.value = item.id
+  notice.value = ''; failure.value = ''
+  try {
+    await $fetch('/api/admin/whatsapp-numbers/' + item.id, { method: 'PATCH', body: { enabled: !item.enabled } })
+    await refresh()
+    notice.value = item.enabled ? 'Routing nomor dinonaktifkan.' : 'Routing nomor diaktifkan. Kirim pesan uji untuk memastikan koneksi.'
+  } catch (e: any) {
+    failure.value = (e?.statusCode ?? e?.response?.status) === 422 ? 'Meta menolak verifikasi nomor. Periksa izin token dan status akun.' : 'Perubahan belum berhasil. Periksa langganan webhook dan muat ulang.'
+  } finally { toggling.value = null }
 }
 </script>
 
@@ -57,17 +70,17 @@ async function addNumber() {
           <UButton to="https://business.facebook.com/wa/manage/" target="_blank" rel="noopener noreferrer" variant="outline" icon="i-lucide-external-link">WhatsApp Manager</UButton>
         </div>
       </form>
-      <UAlert v-if="notice" class="mt-4" color="success" :title="notice" />
-      <UAlert v-if="failure" class="mt-4" color="error" :title="failure" />
     </UCard>
+    <UAlert v-if="toggling === null && (notice || failure)" :color="failure ? 'error' : 'success'" :title="failure || notice" />
     <UCard>
-      <h2 class="font-semibold">Nomor kandidat</h2><p class="text-sm text-muted mt-1">Terverifikasi saat ditambahkan. Belum dapat mengirim/menerima melalui bot sampai routing multi-number diaktifkan.</p>
+      <h2 class="font-semibold">Nomor kandidat</h2><p class="text-sm text-muted mt-1">Aktifkan hanya nomor yang siap menerima pesan dan balasan AI. Katalog, pelanggan, keranjang, dan pesanan tetap satu toko.</p>
       <p v-if="status === 'pending'" class="mt-4 text-sm text-muted">Memuat...</p>
       <p v-else-if="data?.registryReady && !candidates.length" class="mt-4 text-sm text-muted">Belum ada nomor kandidat.</p>
       <div v-for="item in candidates" :key="item.id" class="border-t border-default pt-3 mt-3">
-        <div class="flex flex-wrap items-center justify-between gap-2"><p class="font-medium">{{ item.label }}</p><UBadge color="warning">Belum aktif</UBadge></div>
+        <div class="flex flex-wrap items-center justify-between gap-2"><p class="font-medium">{{ item.label }}</p><UBadge :color="item.enabled ? 'success' : 'warning'">{{ item.enabled ? 'Routing aktif' : 'Belum aktif' }}</UBadge></div>
         <p class="mt-1 text-sm break-all">WABA: {{ item.wabaId }} · Phone ID: {{ item.phoneNumberId }}</p>
         <p class="text-xs text-muted mt-1">Coexistence saat verifikasi: {{ item.coexistence === true ? 'Terdeteksi' : item.coexistence === false ? 'Tidak aktif' : 'Belum terverifikasi' }}</p>
+        <UButton class="mt-2" size="sm" :color="item.enabled ? 'neutral' : 'primary'" variant="outline" :loading="toggling === item.id" :disabled="toggling !== null" @click="toggleNumber(item)">{{ item.enabled ? 'Nonaktifkan' : 'Aktifkan routing' }}</UButton>
       </div>
     </UCard>
     <UAlert color="info" title="Embedded Signup belum aktif" description="Onboarding nomor dari WhatsApp Business App dan sinkronisasi percakapan membutuhkan tahap integrasi berikutnya. Jangan hapus akun WhatsApp Business di HP." />

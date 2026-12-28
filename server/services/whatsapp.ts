@@ -62,9 +62,9 @@ export function verifyWebhookSignature(rawBody: string, signatureHeader: string 
   return received.length === expected.length && timingSafeEqual(received, expected)
 }
 
-async function callGraphApi(path: string, body: Record<string, unknown>) {
+async function callGraphApi(path: string, body: Record<string, unknown>, phoneNumberId?: string) {
   const config = useRuntimeConfig()
-  return $fetch<{ messages?: { id: string }[] }>(`${GRAPH_API_URL}/${config.whatsappPhoneNumberId}/${path}`, {
+  return $fetch<{ messages?: { id: string }[] }>(`${GRAPH_API_URL}/${phoneNumberId ?? config.whatsappPhoneNumberId}/${path}`, {
     method: 'POST',
     retry: 0,
     timeout: 15000,
@@ -73,7 +73,7 @@ async function callGraphApi(path: string, body: Record<string, unknown>) {
   })
 }
 
-export async function sendTextMessage(to: string, text: string) {
+export async function sendTextMessage(to: string, text: string, phoneNumberId?: string) {
   const body = text.length > MAX_TEXT_LENGTH ? `${text.slice(0, MAX_TEXT_LENGTH - 1)}…` : text
   try {
     return await callGraphApi('messages', {
@@ -82,7 +82,7 @@ export async function sendTextMessage(to: string, text: string) {
       to,
       type: 'text',
       text: { preview_url: false, body },
-    })
+    }, phoneNumberId)
   }
   catch (error: any) {
     // Only log numeric diagnostics, not the response payload.
@@ -116,7 +116,7 @@ function buildCarousel(message: Extract<OutgoingInteractive, { kind: 'carousel' 
   }
 }
 
-export async function sendInteractive(to: string, message: OutgoingInteractive) {
+export async function sendInteractive(to: string, message: OutgoingInteractive, phoneNumberId?: string) {
   if (message.kind === 'carousel') {
     try {
       return await callGraphApi('messages', {
@@ -125,7 +125,7 @@ export async function sendInteractive(to: string, message: OutgoingInteractive) 
         to,
         type: 'interactive',
         interactive: buildCarousel(message),
-      })
+      }, phoneNumberId)
     }
     catch (error: any) {
       console.error('[whatsapp] carousel send failed:', { status: error?.statusCode ?? error?.status, code: error?.data?.error?.code ?? 'unknown' })
@@ -168,7 +168,7 @@ export async function sendInteractive(to: string, message: OutgoingInteractive) 
       to,
       type: 'interactive',
       interactive,
-    })
+    }, phoneNumberId)
   }
   catch (error: any) {
     console.error('[whatsapp] interactive send failed:', { status: error?.statusCode ?? error?.status, code: error?.data?.error?.code ?? 'unknown' })
@@ -177,13 +177,13 @@ export async function sendInteractive(to: string, message: OutgoingInteractive) 
 }
 
 /** Show the customer a read receipt and typing indicator while the reply is generated. */
-export async function markAsRead(messageId: string) {
+export async function markAsRead(messageId: string, phoneNumberId?: string) {
   await callGraphApi('messages', {
     messaging_product: 'whatsapp',
     status: 'read',
     message_id: messageId,
     typing_indicator: { type: 'text' },
-  }).catch(() => {
+  }, phoneNumberId).catch(() => {
     // Read receipts are cosmetic — never fail the webhook over them
   })
 }
