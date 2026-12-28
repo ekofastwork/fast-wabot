@@ -4,7 +4,11 @@ import { shallowRef, watch } from 'vue'
 
 definePageMeta({ layout: 'admin', middleware: 'admin' })
 
-const { data: conversations, status, refresh } = useFetch<Conversation[]>('/api/admin/conversations', { lazy: true })
+const { data: conversations, status, error, refresh } = useFetch<Conversation[]>('/api/admin/conversations', { lazy: true })
+
+const listError = computed(() => error.value?.statusCode === 503
+  ? 'Database percakapan belum siap atau tidak dapat diakses. Periksa koneksi database, lalu muat ulang.'
+  : 'Daftar pelanggan gagal dimuat. Muat ulang atau masuk kembali jika sesi sudah berakhir.')
 
 const selectedId = shallowRef<number | null>(null)
 const messages = shallowRef<ChatMessage[]>([])
@@ -32,6 +36,7 @@ watch([selectedId, refreshKey], async ([id], _prev, onCleanup) => {
   outbox.value = []
   if (id === null) {
     messages.value = []
+    loadingThread.value = false
     return
   }
   let cancelled = false
@@ -64,12 +69,15 @@ watch([selectedId, refreshKey], async ([id], _prev, onCleanup) => {
   <div>
     <div class="mb-6 flex items-center justify-between">
       <h1 class="text-2xl font-bold">Conversations</h1>
-      <UButton icon="i-lucide-refresh-cw" color="neutral" variant="outline" @click="refreshAll">Muat ulang</UButton>
+      <UButton icon="i-lucide-refresh-cw" color="neutral" variant="outline"  :loading="status === 'pending'" @click="refreshAll">Muat ulang</UButton>
     </div>
 
     <div class="grid items-start gap-4 md:grid-cols-[280px_1fr]">
-      <p v-if="status === 'error'" class="text-error">Daftar pelanggan gagal dimuat.</p>
-      <div v-else-if="status === 'pending'" class="space-y-2">
+      <UCard v-if="status === 'error'">
+        <p role="alert" class="text-sm text-error">{{ listError }}</p>
+        <UButton class="mt-3" size="sm" variant="outline" @click="refreshAll">Coba lagi</UButton>
+      </UCard>
+      <div v-else-if="status === 'pending' || status === 'idle'" class="space-y-2">
         <USkeleton v-for="i in 4" :key="i" class="h-14 rounded-lg" />
       </div>
 
@@ -90,14 +98,16 @@ watch([selectedId, refreshKey], async ([id], _prev, onCleanup) => {
             </template>
           </span>
         </button>
-        <p v-if="conversations && conversations.length === 0" class="p-4 text-sm text-muted">
-          No customers yet.
-        </p>
+        <div v-if="status === 'success' && conversations?.length === 0" class="space-y-3 p-4 text-sm">
+          <p class="font-medium">Belum ada percakapan masuk.</p>
+          <p class="text-muted">Database berhasil dibaca. Kirim pesan baru dari WhatsApp ke nomor bisnis yang terhubung, lalu klik Muat ulang.</p>
+          <UButton to="/admin/whatsapp" size="sm" variant="outline" icon="i-lucide-settings">Periksa koneksi WhatsApp</UButton>
+        </div>
       </UCard>
 
       <div>
         <p v-if="selectedId === null" class="p-4 text-muted">
-          Select a conversation to read it.
+          Pilih percakapan untuk membaca pesan.
         </p>
         <div v-else-if="loadingThread" class="space-y-2">
           <USkeleton class="h-10 w-2/3 rounded-lg" />
