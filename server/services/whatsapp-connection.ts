@@ -44,7 +44,7 @@ function containsId<T>(result: GraphResult<GraphList<T>>, matches: (item: T) => 
   return result.value.paging?.next ? null : false
 }
 
-export async function inspectWhatsAppConnection(config: ConnectionConfig) {
+export async function inspectWhatsAppConnection(config: ConnectionConfig, graphBase = graph) {
   const wabaId = normalizeId(config.whatsappBusinessAccountId)
   const appId = normalizeId(config.whatsappAppId)
   const phoneNumberId = normalizeId(config.whatsappPhoneNumberId)
@@ -52,14 +52,14 @@ export async function inspectWhatsAppConnection(config: ConnectionConfig) {
     && Boolean(config.whatsappAccessToken && config.whatsappAppSecret)
   const unavailable = { ok: false as const, error: { httpStatus: null, code: null } }
   const [debug, phones, sandboxPhones, phoneDetails, subscriptions, coexistencePhone] = configured ? await Promise.all([
-    graphRequest<{ data?: TokenData }>('debug_token', appId + '|' + config.whatsappAppSecret, 'GET', { input_token: config.whatsappAccessToken }),
-    graphRequest<GraphList<{ id?: string }>>(wabaId + '/phone_numbers', config.whatsappAccessToken, 'GET', { fields: 'id', limit: '100' }),
+    graphRequest<{ data?: TokenData }>('debug_token', appId + '|' + config.whatsappAppSecret, 'GET', { input_token: config.whatsappAccessToken }, graphBase),
+    graphRequest<GraphList<{ id?: string }>>(wabaId + '/phone_numbers', config.whatsappAccessToken, 'GET', { fields: 'id', limit: '100' }, graphBase),
     graphRequest<GraphList<{ id?: string }>>(wabaId + '/phone_numbers', config.whatsappAccessToken, 'GET', {
       fields: 'id', limit: '100',
       filtering: JSON.stringify([{ field: 'account_mode', operator: 'EQUAL', value: 'SANDBOX' }]),
-    }),
-    graphRequest<{ id?: string }>(phoneNumberId, config.whatsappAccessToken, 'GET', { fields: 'id' }),
-    graphRequest<GraphList<Subscription>>(wabaId + '/subscribed_apps', config.whatsappAccessToken),
+    }, graphBase),
+    graphRequest<{ id?: string }>(phoneNumberId, config.whatsappAccessToken, 'GET', { fields: 'id' }, graphBase),
+    graphRequest<GraphList<Subscription>>(wabaId + '/subscribed_apps', config.whatsappAccessToken, 'GET', undefined, graphBase),
     graphRequest<CoexistencePhone>(phoneNumberId, config.whatsappAccessToken, 'GET', { fields: 'is_on_biz_app,platform_type' }, 'https://graph.facebook.com/v27.0'),
   ]) : [unavailable, unavailable, unavailable, unavailable, unavailable, unavailable] as const
   const token = debug.ok ? debug.value.data : undefined
@@ -101,14 +101,14 @@ export async function inspectWhatsAppConnection(config: ConnectionConfig) {
   }
 }
 
-export async function subscribeWhatsAppAccount(config: ConnectionConfig) {
-  const before = await inspectWhatsAppConnection(config)
+export async function subscribeWhatsAppAccount(config: ConnectionConfig, graphBase = graph) {
+  const before = await inspectWhatsAppConnection(config, graphBase)
   if (before.appSubscribed === true) return { changed: false, verified: true, status: before, error: null }
   if (!before.canSubscribe) return { changed: false, verified: false, status: before, error: null }
   // Only subscribe the configured WABA with a verified token for this app.
   // Do not override the callback URL or unsubscribe other apps.
-  const result = await graphRequest<{ success?: boolean }>(before.wabaId + '/subscribed_apps', config.whatsappAccessToken, 'POST')
+  const result = await graphRequest<{ success?: boolean }>(before.wabaId + '/subscribed_apps', config.whatsappAccessToken, 'POST', undefined, graphBase)
   if (!result.ok) return { changed: false, verified: false, status: before, error: result.error }
-  const after = await inspectWhatsAppConnection(config)
+  const after = await inspectWhatsAppConnection(config, graphBase)
   return { changed: result.value.success === true, verified: after.appSubscribed === true, status: after, error: null }
 }

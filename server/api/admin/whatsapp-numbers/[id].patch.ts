@@ -26,11 +26,12 @@ export default defineEventHandler(async (event) => {
   }
   if (row.onboardingStatus && row.onboardingStatus !== 'connected') throw createError({ statusCode: 409, statusMessage: 'Complete Coexistence onboarding first' })
   const target = { ...config, whatsappAccessToken: tokenForConnection(row, config), whatsappBusinessAccountId: row.wabaId, whatsappPhoneNumberId: row.phoneNumberId }
-  const status = await inspectWhatsAppConnection(target)
-  if (!canRegisterCandidate(status) || Object.values(status.errors).some(error => error?.code === 131031)) throw createError({ statusCode: 422, statusMessage: 'Meta candidate verification did not pass' })
+  const graphBase = row.onboardingStatus ? 'https://graph.facebook.com/v27.0' : undefined
+  const status = await inspectWhatsAppConnection(target, graphBase)
+  if ((row.onboardingStatus && (status.coexistence !== true || status.phoneLinkedNormal !== true)) || !canRegisterCandidate(status) || Object.values(status.errors).some(error => error?.code === 131031)) throw createError({ statusCode: 422, statusMessage: 'Meta candidate verification did not pass' })
   // Subscribe only when the admin explicitly activates this candidate; never unsubscribe the original WABA.
   if (!status.appSubscribed) {
-    const result = await subscribeWhatsAppAccount(target)
+    const result = await subscribeWhatsAppAccount(target, graphBase)
     if (!result.verified) throw createError({ statusCode: 409, statusMessage: 'WABA webhook subscription not verified' })
   }
   await db.update(whatsappConnections).set({ enabled: true, coexistence: status.coexistence }).where(eq(whatsappConnections.id, id))
