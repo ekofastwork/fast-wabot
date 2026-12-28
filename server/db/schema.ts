@@ -70,7 +70,7 @@ export const whatsappOutbox = pgTable('whatsapp_outbox', {
   position: integer('position').notNull(),
   payload: jsonb('payload').notNull().$type<OutboxPayload>(),
   status: varchar('status', { length: 20 }).notNull().default('queued')
-    .$type<'queued' | 'sending' | 'accepted' | 'failed' | 'unknown'>(),
+    .$type<'queued' | 'sending' | 'accepted' | 'failed' | 'unknown' | 'sent' | 'delivered' | 'read' | 'delivery_failed'>(),
   attempts: integer('attempts').notNull().default(0),
   graphMessageId: text('graph_message_id'),
   errorCode: integer('error_code'),
