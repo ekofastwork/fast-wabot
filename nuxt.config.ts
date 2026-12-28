@@ -1,4 +1,4 @@
-// https://nuxt.com/docs/api/configuration/nuxt-config
+// https://nuxt.com/docs/api/nuxt-config
 export default defineNuxtConfig({
   compatibilityDate: '2025-07-15',
   devtools: { enabled: true },
@@ -24,11 +24,10 @@ export default defineNuxtConfig({
   },
 
   runtimeConfig: {
-    // Overridden by NUXT_WHATSAPP_* environment variables
+    // WhatsApp credentials and account IDs must come from Vercel environment variables.
     whatsappAccessToken: '',
     whatsappPhoneNumberId: '',
-    // Account identifiers (not secrets); override for a different Meta account.
-    whatsappBusinessAccountId: '1477051987869585',
+    whatsappBusinessAccountId: '',
     whatsappAppId: '1071610865964354',
     whatsappVerifyToken: '',
     whatsappAppSecret: '',
