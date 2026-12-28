@@ -22,22 +22,33 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 401, statusMessage: 'Invalid signature' })
   }
 
-  const payload = JSON.parse(rawBody) as WhatsAppWebhookPayload
+  let payload: WhatsAppWebhookPayload
+  try {
+    payload = JSON.parse(rawBody) as WhatsAppWebhookPayload
+  }
+  catch {
+    throw createError({ statusCode: 400, statusMessage: 'Invalid webhook JSON' })
+  }
+  if (!payload || payload.object !== 'whatsapp_business_account' || !Array.isArray(payload.entry)) {
+    throw createError({ statusCode: 400, statusMessage: 'Invalid webhook payload' })
+  }
   const route = routeFor(config.whatsappBusinessAccountId, config.whatsappPhoneNumberId)
   // Do not log raw webhook payloads: they contain customer phone numbers and messages.
   console.log('[webhook] received event with %d entries', payload.entry?.length ?? 0)
 
   for (const entry of payload.entry ?? []) {
-    for (const change of entry.changes ?? []) {
-      if (change.field !== 'messages') {
+    for (const change of Array.isArray(entry?.changes) ? entry.changes : []) {
+      if (change?.field !== 'messages' || !change.value) {
         continue
       }
       if (!route || !matchesRoute(route, entry.id, change.value.metadata?.phone_number_id)) {
         console.warn('[webhook] ignored message event for unconfigured account')
         continue
       }
-      for (const message of change.value.messages ?? []) {
-        const contactName = change.value.contacts?.find(contact => contact.wa_id === message.from)?.profile?.name
+      for (const message of Array.isArray(change.value.messages) ? change.value.messages : []) {
+        if (!message || typeof message.id !== 'string' || typeof message.from !== 'string') continue
+        const contacts = Array.isArray(change.value.contacts) ? change.value.contacts : []
+        const contactName = contacts.find(contact => contact.wa_id === message.from)?.profile?.name
         // Never fail the whole webhook over one message: Meta would retry
         // the batch and other customers would get duplicate processing.
         await handleMessage(message, contactName, route).catch(() => {
