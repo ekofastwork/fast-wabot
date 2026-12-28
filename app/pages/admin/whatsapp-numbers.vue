@@ -124,7 +124,7 @@ async function deleteNumber(item: Candidate) {
   toggling.value = item.id
   notice.value = ''; failure.value = ''
   try {
-    await $fetch('/api/admin/whatsapp-numbers/' + item.id, { method: 'DELETE' })
+    await $fetch('/api/admin/whatsapp-numbers/' + item.id, { method: 'DELETE', body: {} })
     await refresh()
     notice.value = 'Nomor ' + item.label + ' berhasil dihapus dari daftar.'
   } catch (e: any) {
