@@ -19,7 +19,7 @@ const retrying = shallowRef<number | null>(null)
 const retryError = shallowRef('')
 interface OutboxItem { id: number, text: string, status: string, attempts: number, errorCode: number | null, canRetry: boolean, routingMatches: boolean }
 const outbox = shallowRef<OutboxItem[]>([])
-const labels: Record<string, string> = { queued: 'Antrean', sending: 'Belum terkonfirmasi', accepted: 'Diterima Meta (belum tentu sampai)', failed: 'Ditolak Meta', unknown: 'Belum terkonfirmasi' }
+const labels: Record<string, string> = { queued: 'Antrean', sending: 'Belum terkonfirmasi', accepted: 'Diterima Meta (belum tentu sampai)', failed: 'Ditolak Meta', unknown: 'Belum terkonfirmasi', sent: 'Dikirim Meta (belum sampai)', delivered: 'Sampai ke perangkat', read: 'Dibaca pelanggan', delivery_failed: 'Gagal sampai ke perangkat' }
 async function refreshAll() { await refresh(); refreshKey.value++ }
 async function retry(item: OutboxItem) {
   if (!item.canRetry || retrying.value !== null || !window.confirm('Kirim ulang balasan ini?')) return
@@ -126,6 +126,7 @@ watch([selectedId, refreshKey], async ([id], _prev, onCleanup) => {
                 <UButton v-if="item.canRetry" size="xs" variant="outline" :loading="retrying === item.id" :disabled="retrying !== null" @click="retry(item)">Kirim ulang</UButton>
               </div>
               <p class="text-xs text-muted">Percobaan: {{ item.attempts }}<span v-if="item.errorCode"> · Kode Meta: {{ item.errorCode }}</span></p>
+              <p v-if="item.status === 'delivery_failed'" class="text-sm text-error">Meta melaporkan kegagalan pengiriman. Periksa kode Meta sebelum mengirim ulang.</p>
               <p v-if="!item.routingMatches && ['queued','failed'].includes(item.status)" class="text-xs text-muted">Kirim ulang diblokir: nomor asal berbeda atau belum tercatat.</p>
               <p class="text-sm whitespace-pre-wrap break-words mt-1">{{ item.text }}</p>
             </div>

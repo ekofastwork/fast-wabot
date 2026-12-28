@@ -1,6 +1,6 @@
 import type { ModelMessage } from 'ai'
-import type { OutgoingInteractive, WhatsAppIncomingMessage, WhatsAppWebhookPayload } from '../../services/whatsapp'
-import { asc, eq } from 'drizzle-orm'
+import type { OutgoingInteractive, WhatsAppIncomingMessage, WhatsAppWebhookPayload, WhatsAppDeliveryStatus } from '../../services/whatsapp'
+import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import { useDb } from '../../db'
 import { customers, messages, whatsappOutbox } from '../../db/schema'
 import { retryDeadline } from '../../services/delivery-policy'
@@ -36,6 +36,9 @@ export default defineEventHandler(async (event) => {
         console.warn('[webhook] ignored message event for unconfigured account')
         continue
       }
+      for (const status of change.value.statuses ?? []) {
+        await handleDeliveryStatus(status, route)
+      }
       for (const message of change.value.messages ?? []) {
         const contactName = change.value.contacts?.find(contact => contact.wa_id === message.from)?.profile?.name
         // Never fail the whole webhook over one message: Meta would retry
@@ -49,6 +52,46 @@ export default defineEventHandler(async (event) => {
 
   return { received: true }
 })
+
+/** Only authenticated, route-matching status callbacks can update a known outbound message.
+ * Later/duplicate callbacks must not downgrade delivered or read messages.
+ * Delivery failures are distinct from synchronous API rejection (no automatic retry).
+ */
+async function handleDeliveryStatus(event: WhatsAppDeliveryStatus, route: WhatsAppRoute) {
+  if (!event || typeof event.id !== 'string' || !event.id) return
+  const transitions = {
+    sent: { next: 'sent', from: ['accepted'] },
+    delivered: { next: 'delivered', from: ['accepted', 'sent', 'delivery_failed'] },
+    read: { next: 'read', from: ['accepted', 'sent', 'delivered', 'delivery_failed'] },
+    failed: { next: 'delivery_failed', from: ['accepted', 'sent'] },
+  } as const
+  if (!Object.hasOwn(transitions, event.status)) return
+  const transition = transitions[event.status as keyof typeof transitions]
+  const rawCode = event.errors?.[0]?.code
+  const code = event.status === 'failed' && typeof rawCode === 'number' && Number.isSafeInteger(rawCode) && rawCode > 0 ? rawCode : null
+  const db = useDb()
+  const match = and(
+    eq(whatsappOutbox.graphMessageId, event.id),
+    sql`${whatsappOutbox.payload}->'routing'->>'wabaId' = ${route.wabaId}`,
+    sql`${whatsappOutbox.payload}->'routing'->>'phoneNumberId' = ${route.phoneNumberId}`,
+  )
+  // A callback may arrive before the send acknowledgment is stored.
+  // Give that write a short opportunity to finish, without logging identifiers.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const updated = await db.update(whatsappOutbox)
+      .set({ status: transition.next, errorCode: code, updatedAt: new Date() })
+      .where(and(match, inArray(whatsappOutbox.status, [...transition.from])))
+      .returning({ id: whatsappOutbox.id })
+    if (updated.length) {
+      console.info('[webhook] delivery %s; Meta code %s', event.status, code ?? 'none')
+      return
+    }
+    const existing = await db.select({ id: whatsappOutbox.id }).from(whatsappOutbox).where(match).limit(1)
+    if (existing.length) return // duplicate or out-of-order update
+    if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 500))
+  }
+  console.warn('[webhook] unmatched delivery %s; Meta code %s', event.status, code ?? 'none')
+}
 
 /** What the agent should read as the customer's words, for text or a tapped option. */
 function extractUserContent(message: WhatsAppIncomingMessage): string | null {

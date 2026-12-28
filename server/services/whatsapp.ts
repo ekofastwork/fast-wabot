@@ -27,6 +27,12 @@ export type OutgoingInteractive =
   | { kind: 'list', text: string, buttonLabel: string, items: { id: string, title: string, description?: string }[] }
   | { kind: 'carousel', text: string, cards: { imageUrl: string, text: string, buttons: { id: string, title: string }[] }[] }
 
+export interface WhatsAppDeliveryStatus {
+  id: string
+  status: string
+  errors?: { code?: number }[]
+}
+
 export interface WhatsAppWebhookPayload {
   object: string
   entry?: {
@@ -37,6 +43,7 @@ export interface WhatsAppWebhookPayload {
         metadata?: { phone_number_id?: string }
         contacts?: { wa_id: string, profile?: { name?: string } }[]
         messages?: WhatsAppIncomingMessage[]
+        statuses?: WhatsAppDeliveryStatus[]
       }
     }[]
   }[]
