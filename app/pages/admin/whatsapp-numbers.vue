@@ -119,6 +119,19 @@ async function addNumber() {
       code === 409 ? 'Nomor sudah aktif atau tersimpan.' : code === 503 ? 'Database daftar nomor belum siap. Coba lagi setelah migrasi.' : 'Gagal menyimpan nomor. Periksa sesi dan masukan.'
   } finally { busy.value = false }
 }
+async function deleteNumber(item: Candidate) {
+  if (toggling.value !== null || !window.confirm('Hapus nomor ' + item.label + ' (' + item.phoneNumberId + ') dari daftar terdaftar? Data koneksi tersimpan untuk nomor ini akan dihapus.')) return
+  toggling.value = item.id
+  notice.value = ''; failure.value = ''
+  try {
+    await $fetch('/api/admin/whatsapp-numbers/' + item.id, { method: 'DELETE' })
+    await refresh()
+    notice.value = 'Nomor ' + item.label + ' berhasil dihapus dari daftar.'
+  } catch (e: any) {
+    const code = e?.statusCode ?? e?.response?.status
+    failure.value = code === 409 ? 'Nonaktifkan routing nomor ini terlebih dahulu sebelum menghapus.' : code === 404 ? 'Nomor sudah tidak ada di daftar.' : 'Nomor belum berhasil dihapus. Coba muat ulang.'
+  } finally { toggling.value = null }
+}
 async function toggleNumber(item: Candidate) {
   if (toggling.value !== null || !window.confirm(item.enabled ? 'Nonaktifkan routing bot untuk nomor ini? Pengiriman yang sedang diproses mungkin tetap selesai.' : 'Aktifkan routing dan balasan AI untuk nomor ini? Aplikasi akan berlangganan webhook WABA bila diperlukan.')) return
   toggling.value = item.id
@@ -187,7 +200,10 @@ async function toggleNumber(item: Candidate) {
           <p>Kontak: {{ item.contactsSyncStatus || 'Belum diminta' }} · Riwayat: {{ item.historySyncStatus || 'Belum diminta' }}<span v-if="item.syncProgress != null"> · Progress Meta: {{ item.syncProgress }}%</span></p>
           <UButton v-if="['pending_verification', 'verified'].includes(item.onboardingStatus || '') || (item.onboardingStatus === 'connected' && (!item.contactsSyncStatus || !item.historySyncStatus))" size="sm" variant="outline" :loading="syncBusy" @click="resumeSignup(item.id)">{{ item.onboardingStatus === 'pending_verification' ? 'Periksa ulang verifikasi' : 'Lanjutkan onboarding' }}</UButton>
         </div>
-        <UButton class="mt-2" size="sm" :color="item.enabled ? 'neutral' : 'primary'" variant="outline" :loading="toggling === item.id" :disabled="toggling !== null || (!!item.onboardingStatus && item.onboardingStatus !== 'connected' && !item.enabled)" @click="toggleNumber(item)">{{ item.enabled ? 'Nonaktifkan' : 'Aktifkan routing' }}</UButton>
+        <div class="mt-2 flex flex-wrap gap-2">
+          <UButton size="sm" :color="item.enabled ? 'neutral' : 'primary'" variant="outline" :loading="toggling === item.id" :disabled="toggling !== null || (!!item.onboardingStatus && item.onboardingStatus !== 'connected' && !item.enabled)" @click="toggleNumber(item)">{{ item.enabled ? 'Nonaktifkan' : 'Aktifkan routing' }}</UButton>
+          <UButton size="sm" color="error" variant="soft" icon="i-lucide-trash-2" :loading="toggling === item.id" :disabled="toggling !== null || item.enabled" @click="deleteNumber(item)">Hapus nomor</UButton>
+        </div>
       </div>
     </UCard>
 
