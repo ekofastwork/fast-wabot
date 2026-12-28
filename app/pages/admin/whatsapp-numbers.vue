@@ -1,9 +1,99 @@
 <script setup lang="ts">
 definePageMeta({ layout: 'admin', middleware: 'admin' })
 type Route = { wabaId: string, phoneNumberId: string }
-type Candidate = Route & { id: number, label: string, coexistence: boolean | null, enabled: boolean, createdAt: string }
+type Candidate = Route & { id: number, label: string, coexistence: boolean | null, enabled: boolean, createdAt: string, onboardingStatus?: string, contactsSyncStatus?: string, historySyncStatus?: string, syncProgress?: number }
 type Registry = { active: Route | null, candidates: Candidate[], registryReady: boolean }
 const { data, status, error, refresh } = useFetch<Registry>('/api/admin/whatsapp-numbers', { lazy: true })
+type SignupConfig = { appId: string, configId: string, configured: boolean, ready: boolean, missingFields: string[], callbackMatches: boolean }
+const { data: signup, refresh: refreshSignup } = useFetch<SignupConfig>('/api/admin/whatsapp-coexistence/config', { lazy: true })
+const sdkReady = ref(false)
+const signupBusy = ref(false)
+const syncBusy = ref(false)
+const syncNotice = ref('')
+const sdkFailure = ref('')
+let code = ''
+let assets: { wabaId: string, phoneNumberId: string } | null = null
+let signupTimer: ReturnType<typeof setTimeout> | undefined
+let disposed = false
+type FBSDK = { init: (options: Record<string, unknown>) => void, login: (callback: (response: any) => void, options: Record<string, unknown>) => void }
+const fb = () => (window as Window & { FB?: FBSDK }).FB
+function stopSignup(message?: string) {
+  clearTimeout(signupTimer)
+  signupBusy.value = false; code = ''; assets = null
+  if (message) sdkFailure.value = message
+}
+async function finishSignup() {
+  if (!signupBusy.value || !code || !assets || disposed) return
+  const body = { code, ...assets }
+  code = ''; assets = null; clearTimeout(signupTimer)
+  try {
+    const result = await $fetch<{ onboardingStatus: string }>('/api/admin/whatsapp-coexistence/signup', { method: 'POST', body })
+    syncNotice.value = result.onboardingStatus === 'connected' ? 'Nomor terhubung; permintaan sinkronisasi diproses Meta. Aktifkan bot secara terpisah.' : 'Nomor terverifikasi. Lanjutkan onboarding untuk menyelesaikan langganan webhook.'
+    await refresh()
+  } catch (e: any) { sdkFailure.value = e?.data?.statusMessage || 'Signup belum berhasil. Periksa konfigurasi Meta dan daftar nomor.'; await refresh() }
+  finally { stopSignup() }
+}
+function onMetaMessage(event: MessageEvent) {
+  if (!signupBusy.value || disposed) return
+  let origin: URL
+  try { origin = new URL(event.origin) } catch { return }
+  if (origin.protocol !== 'https:' || !(origin.hostname === 'facebook.com' || origin.hostname.endsWith('.facebook.com'))) return
+  let message: any
+  try { message = typeof event.data === 'string' ? JSON.parse(event.data) : event.data } catch { return }
+  if (message?.type !== 'WA_EMBEDDED_SIGNUP') return
+  if (message.event === 'FINISH_WHATSAPP_BUSINESS_APP_ONBOARDING') {
+    const data = message.data
+    const ids = data?.messaging_account_ids
+    if (data?.is_on_biz_app !== true || !Array.isArray(ids) || ids.length !== 1 || !/^\d{5,30}$/.test(String(ids[0])) || !/^\d{5,30}$/.test(String(data.phone_number_id))) {
+      stopSignup('Data Coexistence v5 tidak lengkap atau terdapat lebih dari satu akun.'); return
+    }
+    assets = { wabaId: String(ids[0]), phoneNumberId: String(data.phone_number_id) }
+    void finishSignup()
+  } else if (message.event === 'CANCEL' || message.event === 'ERROR' || message.event === 'FINISH') {
+    stopSignup('Signup dibatalkan, gagal, atau bukan alur WhatsApp Business App Coexistence.')
+  }
+}
+function initSdk() {
+  if (disposed || !signup.value?.ready) return
+  if (fb()) { fb()!.init({ appId: signup.value.appId, xfbml: false, version: 'v27.0' }); sdkReady.value = true; return }
+  const existing = document.getElementById('facebook-jssdk')
+  if (existing) return
+  const script = document.createElement('script')
+  script.id = 'facebook-jssdk'; script.src = 'https://connect.facebook.net/en_US/sdk.js'; script.async = true; script.defer = true
+  script.onload = () => { if (fb() && !disposed) initSdk() }
+  script.onerror = () => { sdkFailure.value = 'SDK Meta gagal dimuat. Periksa pemblokir skrip atau koneksi internet.'; script.remove() }
+  document.head.appendChild(script)
+}
+onMounted(() => { window.addEventListener('message', onMetaMessage); watch(signup, initSdk, { immediate: true }) })
+onBeforeUnmount(() => { disposed = true; window.removeEventListener('message', onMetaMessage); stopSignup() })
+function startSignup() {
+  if (!signup.value?.ready || !sdkReady.value || signupBusy.value || !fb()) return
+  signupBusy.value = true; sdkFailure.value = ''; syncNotice.value = ''; code = ''; assets = null
+  signupTimer = setTimeout(() => stopSignup('Sesi selesai atau kedaluwarsa. Coba kembali.'), 15 * 60 * 1000)
+  try {
+    fb()!.login(response => {
+      if (!signupBusy.value || disposed) return
+      if (typeof response?.authResponse?.code !== 'string') { stopSignup('Meta tidak mengembalikan kode otorisasi.'); return }
+      code = response.authResponse.code
+      void finishSignup()
+    }, { config_id: signup.value.configId, response_type: 'code', override_default_response_type: true, extras: { version: 'v5' } })
+  } catch { stopSignup('Popup Meta gagal dibuka.') }
+}
+async function processSync() {
+  syncBusy.value = true; sdkFailure.value = ''
+  try {
+    const result = await $fetch<{ processed: number, pending: number }>('/api/admin/whatsapp-coexistence/process', { method: 'POST', body: {} })
+    syncNotice.value = result.processed + ' bagian diproses; ' + result.pending + ' bagian masih menunggu. Meta mungkin masih mengirim riwayat.'
+    await refresh()
+  } catch { sdkFailure.value = 'Antrean belum berhasil diproses. Data tetap tersimpan.' }
+  finally { syncBusy.value = false }
+}
+async function resumeSignup(id: number) {
+  syncBusy.value = true; sdkFailure.value = ''
+  try { await $fetch('/api/admin/whatsapp-coexistence/resume', { method: 'POST', body: { id } }); await refresh(); syncNotice.value = 'Status onboarding diperbarui.' }
+  catch { sdkFailure.value = 'Onboarding belum selesai. Periksa koneksi Meta.' }
+  finally { syncBusy.value = false }
+}
 const label = ref('')
 const wabaId = ref('')
 const phoneNumberId = ref('')
@@ -56,7 +146,19 @@ async function toggleNumber(item: Candidate) {
       <UButton class="mt-3" to="/admin/whatsapp" variant="outline" size="sm">Diagnostik koneksi</UButton>
     </UCard>
     <UCard>
-      <h2 class="font-semibold text-lg">Tambah nomor WhatsApp</h2>
+      <h2 class="font-semibold text-lg">Hubungkan WhatsApp Business di HP</h2>
+      <p class="mt-1 text-sm text-muted">Embedded Signup v5 · Coexistence. Login Meta, pilih nomor WhatsApp Business yang sudah digunakan, lalu ikuti instruksi di HP. Jangan hapus akun atau aplikasi WhatsApp Business. Izinkan berbagi kontak dan riwayat jika diminta.</p>
+      <p v-if="signup && !signup.ready" class="mt-3 text-sm text-warning">Konfigurasi Meta belum siap. {{ !signup.callbackMatches ? 'Callback webhook belum cocok. ' : '' }}{{ signup.missingFields.length ? 'Field yang belum terverifikasi: ' + signup.missingFields.join(', ') : '' }}</p>
+      <div class="mt-4 flex flex-wrap gap-2">
+        <UButton icon="i-lucide-smartphone" :loading="signupBusy" :disabled="!signup?.ready || !sdkReady || !data?.registryReady" @click="startSignup">Hubungkan melalui Meta</UButton>
+        <UButton variant="outline" @click="refreshSignup()">Periksa konfigurasi</UButton>
+        <UButton variant="outline" :loading="syncBusy" @click="processSync">Proses antrean sinkronisasi</UButton>
+      </div>
+      <UAlert v-if="sdkFailure || syncNotice" class="mt-3" :color="sdkFailure ? 'error' : 'info'" :title="sdkFailure || syncNotice" />
+      <p class="mt-3 text-xs text-muted">Riwayat tidak memicu AI. Media dicatat sebagai keterangan, bukan file. Kontak tanpa nomor telepon tidak diimpor.</p>
+    </UCard>
+    <UCard>
+      <h2 class="font-semibold text-lg">Tambah nomor WhatsApp secara manual</h2>
       <p class="mt-1 text-sm text-muted">Daftarkan nomor terlebih dahulu di WhatsApp Manager. Masukkan ID aset yang dapat diakses token server, bukan nomor HP atau token.</p>
       <UAlert v-if="data && !data.registryReady" class="mt-3" color="warning" title="Database daftar nomor belum tersedia" description="Fitur simpan menunggu migrasi tabel baru. Koneksi aktif tetap berjalan." />
       <form class="mt-4 space-y-3" @submit.prevent="addNumber">
@@ -80,9 +182,15 @@ async function toggleNumber(item: Candidate) {
         <div class="flex flex-wrap items-center justify-between gap-2"><p class="font-medium">{{ item.label }}</p><UBadge :color="item.enabled ? 'success' : 'warning'">{{ item.enabled ? 'Routing aktif' : 'Belum aktif' }}</UBadge></div>
         <p class="mt-1 text-sm break-all">WABA: {{ item.wabaId }} · Phone ID: {{ item.phoneNumberId }}</p>
         <p class="text-xs text-muted mt-1">Coexistence saat verifikasi: {{ item.coexistence === true ? 'Terdeteksi' : item.coexistence === false ? 'Tidak aktif' : 'Belum terverifikasi' }}</p>
-        <UButton class="mt-2" size="sm" :color="item.enabled ? 'neutral' : 'primary'" variant="outline" :loading="toggling === item.id" :disabled="toggling !== null" @click="toggleNumber(item)">{{ item.enabled ? 'Nonaktifkan' : 'Aktifkan routing' }}</UButton>
+        <div v-if="item.onboardingStatus" class="mt-2 text-sm space-y-1">
+          <p>Onboarding: {{ item.onboardingStatus }}</p>
+          <p>Kontak: {{ item.contactsSyncStatus || 'Belum diminta' }} · Riwayat: {{ item.historySyncStatus || 'Belum diminta' }}<span v-if="item.syncProgress != null"> · Progress Meta: {{ item.syncProgress }}%</span></p>
+          <UButton v-if="item.onboardingStatus === 'verified' || (item.onboardingStatus === 'connected' && (!item.contactsSyncStatus || !item.historySyncStatus))" size="sm" variant="outline" :loading="syncBusy" @click="resumeSignup(item.id)">Lanjutkan onboarding</UButton>
+        </div>
+        <UButton class="mt-2" size="sm" :color="item.enabled ? 'neutral' : 'primary'" variant="outline" :loading="toggling === item.id" :disabled="toggling !== null || (!!item.onboardingStatus && item.onboardingStatus !== 'connected' && !item.enabled)" @click="toggleNumber(item)">{{ item.enabled ? 'Nonaktifkan' : 'Aktifkan routing' }}</UButton>
       </div>
     </UCard>
-    <UAlert color="info" title="Embedded Signup belum aktif" description="Onboarding nomor dari WhatsApp Business App dan sinkronisasi percakapan membutuhkan tahap integrasi berikutnya. Jangan hapus akun WhatsApp Business di HP." />
+
   </div>
 </template>
+

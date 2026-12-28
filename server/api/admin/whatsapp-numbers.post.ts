@@ -28,7 +28,7 @@ export default defineEventHandler(async (event) => {
   let rows
   try {
     rows = await useDb().insert(whatsappConnections).values({ ...body, coexistence: status.coexistence })
-      .onConflictDoNothing({ target: whatsappConnections.phoneNumberId }).returning()
+      .onConflictDoNothing({ target: whatsappConnections.phoneNumberId }).returning({ id: whatsappConnections.id })
   } catch {
     console.error('[whatsapp-numbers] registry write unavailable')
     throw createError({ statusCode: 503, statusMessage: 'Number registry unavailable' })
@@ -36,3 +36,4 @@ export default defineEventHandler(async (event) => {
   if (!rows.length) throw createError({ statusCode: 409, statusMessage: 'Number already registered' })
   return rows[0]
 })
+

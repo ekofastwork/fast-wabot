@@ -36,6 +36,7 @@ export const messages = pgTable('messages', {
   waMessageId: varchar('wa_message_id', { length: 128 }).unique(),
   wabaId: varchar('waba_id', { length: 30 }),
   phoneNumberId: varchar('phone_number_id', { length: 30 }),
+  source: varchar('source', { length: 20 }),
   createdAt: timestamp('created_at').notNull().defaultNow(),
 })
 
@@ -101,5 +102,24 @@ export const whatsappConnections = pgTable('whatsapp_connections', {
   phoneNumberId: varchar('phone_number_id', { length: 30 }).notNull().unique(),
   coexistence: boolean('coexistence'),
   enabled: boolean('enabled').notNull().default(false),
+  accessTokenCiphertext: text('access_token_ciphertext'),
+  onboardingStatus: varchar('onboarding_status', { length: 30 }),
+  contactsSyncStatus: varchar('contacts_sync_status', { length: 30 }),
+  historySyncStatus: varchar('history_sync_status', { length: 30 }),
+  contactsRequestId: text('contacts_request_id'),
+  historyRequestId: text('history_request_id'),
+  syncProgress: integer('sync_progress'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+})
+
+
+export const whatsappCoexistenceEvents = pgTable('whatsapp_coexistence_events', {
+  id: serial('id').primaryKey(),
+  eventKey: varchar('event_key', { length: 64 }).notNull().unique(),
+  wabaId: varchar('waba_id', { length: 30 }).notNull(),
+  phoneNumberId: varchar('phone_number_id', { length: 30 }).notNull(),
+  field: varchar('field', { length: 30 }).notNull(),
+  payload: jsonb('payload'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  processedAt: timestamp('processed_at', { withTimezone: true }),
 })

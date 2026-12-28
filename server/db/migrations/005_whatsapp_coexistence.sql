@@ -1,0 +1,10 @@
+ALTER TABLE whatsapp_connections ADD COLUMN IF NOT EXISTS access_token_ciphertext text;
+ALTER TABLE whatsapp_connections ADD COLUMN IF NOT EXISTS onboarding_status varchar(30);
+ALTER TABLE whatsapp_connections ADD COLUMN IF NOT EXISTS contacts_sync_status varchar(30);
+ALTER TABLE whatsapp_connections ADD COLUMN IF NOT EXISTS history_sync_status varchar(30);
+ALTER TABLE whatsapp_connections ADD COLUMN IF NOT EXISTS contacts_request_id text;
+ALTER TABLE whatsapp_connections ADD COLUMN IF NOT EXISTS history_request_id text;
+ALTER TABLE whatsapp_connections ADD COLUMN IF NOT EXISTS sync_progress integer;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS source varchar(20);
+CREATE TABLE IF NOT EXISTS whatsapp_coexistence_events (id serial PRIMARY KEY, event_key varchar(64) NOT NULL UNIQUE, waba_id varchar(30) NOT NULL, phone_number_id varchar(30) NOT NULL, field varchar(30) NOT NULL, payload jsonb, created_at timestamptz NOT NULL DEFAULT now(), processed_at timestamptz);
+CREATE INDEX IF NOT EXISTS whatsapp_coexistence_pending_idx ON whatsapp_coexistence_events (id) WHERE processed_at IS NULL;
