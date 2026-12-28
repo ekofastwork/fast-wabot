@@ -67,7 +67,7 @@ async function subscribe() {
         <h1 class="text-2xl font-bold">Koneksi WhatsApp</h1>
         <p class="text-sm text-muted mt-1">Periksa token, akun bisnis, dan langganan webhook Meta.</p>
       </div>
-      <UButton icon="i-lucide-refresh-cw" :loading="pending" @click="check()">Periksa koneksi</UButton>
+      <div class="flex flex-wrap gap-2"><UButton to="/admin/whatsapp-numbers" icon="i-lucide-plus" variant="outline">Tambah nomor</UButton><UButton icon="i-lucide-refresh-cw" :loading="pending" @click="check()">Periksa koneksi</UButton></div>
     </div>
     <UCard><div class="flex flex-wrap items-center justify-between gap-3"><div><p class="font-semibold">Nomor asli +62 895-3227-83720</p><p class="text-sm text-muted">Periksa akses token saat ini ke WABA baru tanpa mengganti nomor aktif.</p></div><UButton variant="outline" :loading="pending" @click="check(true)">Periksa kandidat nomor asli</UButton></div></UCard>
     <UAlert v-if="candidateMode && data" color="info" title="Pemeriksaan kandidat (bukan nomor aktif)" description="Tidak mengubah konfigurasi atau langganan webhook." />

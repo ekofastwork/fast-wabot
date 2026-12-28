@@ -89,3 +89,14 @@ export const paymentAccounts = pgTable('payment_accounts', {
   active: boolean('active').notNull().default(false),
   createdAt: timestamp('created_at').notNull().defaultNow(),
 })
+
+
+// Registered candidates are intentionally separate from the existing active runtime route.
+export const whatsappConnections = pgTable('whatsapp_connections', {
+  id: serial('id').primaryKey(),
+  label: varchar('label', { length: 100 }).notNull(),
+  wabaId: varchar('waba_id', { length: 30 }).notNull(),
+  phoneNumberId: varchar('phone_number_id', { length: 30 }).notNull().unique(),
+  coexistence: boolean('coexistence'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+})
