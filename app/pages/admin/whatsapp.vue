@@ -8,6 +8,7 @@ type Connection = {
   managementPermission: boolean | null, messagingPermission: boolean | null,
   phoneLinked: boolean | null, phoneLinkedNormal: boolean | null, phoneLinkedSandbox: boolean | null,
   phoneAccessible: boolean | null, availablePhoneIds: string[], tokenWabaIds: string[], appSubscribed: boolean | null, canSubscribe: boolean,
+  businessAppConnected: boolean | null, cloudApi: boolean | null, coexistence: boolean | null,
   expiresAt: number | null, errors: Record<string, DiagnosticError | null>,
 }
 const data = ref<Connection | null>(null)
@@ -28,7 +29,8 @@ const checks = computed(() => data.value ? [
   { label: 'Aplikasi berlangganan webhook WABA', value: data.value.appSubscribed },
 ] : [])
 const diagnostics = computed(() => data.value ? Object.entries(data.value.errors).filter(([,error]) => error !== null) : [])
-const expired = computed(() => data.value?.tokenValid === false || diagnostics.value.some(([,error]) => error?.code === 190))
+const expired = computed(() => data.value?.tokenValid === false || diagnostics.value.some(([name,error]) => name === 'token' && error?.code === 190))
+const accountLocked = computed(() => diagnostics.value.some(([,error]) => error?.code === 131031))
 const displayStatus = (value: boolean | null) => value === true ? 'Berhasil' : value === false ? 'Belum sesuai' : 'Belum terverifikasi'
 async function check(candidate = false) {
   candidateMode.value = candidate
@@ -84,6 +86,14 @@ async function subscribe() {
         <span class="text-sm">{{ item.label }}</span>
         <UBadge :color="item.value === true ? 'success' : item.value === false ? 'error' : 'warning'" variant="subtle">{{ displayStatus(item.value) }}</UBadge>
       </div>
+      <div class="mt-4 rounded-lg border border-default p-3 text-sm space-y-2">
+        <p class="font-semibold">WhatsApp Coexistence</p>
+        <div class="flex justify-between gap-2"><span>WhatsApp Business App terhubung</span><UBadge :color="data.businessAppConnected === true ? 'success' : 'neutral'">{{ displayStatus(data.businessAppConnected) }}</UBadge></div>
+        <div class="flex justify-between gap-2"><span>Platform Cloud API</span><UBadge :color="data.cloudApi === true ? 'success' : 'neutral'">{{ displayStatus(data.cloudApi) }}</UBadge></div>
+        <div class="flex justify-between gap-2"><span>Status nomor Coexistence di Meta</span><UBadge :color="data.coexistence === true ? 'success' : 'warning'">{{ data.coexistence === true ? 'Terdeteksi' : data.coexistence === false ? 'Tidak aktif' : 'Belum terverifikasi' }}</UBadge></div>
+        <p class="text-muted">Pemeriksaan hanya membaca status nomor di Meta. Embedded Signup dan sinkronisasi belum tersedia; jangan hapus akun WhatsApp Business di HP.</p>
+      </div>
+      <UAlert v-if="accountLocked" color="warning" class="mt-4" title="Meta 131031 — akun bisnis terkunci" description="Periksa WhatsApp Manager dan Business Support Home sebelum mencoba mengirim pesan kembali." />
       <div class="mt-4 rounded-lg border border-default p-3 text-sm space-y-2">
         <p class="font-medium">Phone Number ID yang ditemukan di WABA</p>
         <p v-if="!data.availablePhoneIds.length" class="text-muted">Tidak ada ID nomor yang dikembalikan oleh pemeriksaan.</p>

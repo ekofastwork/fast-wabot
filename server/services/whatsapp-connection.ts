@@ -1,6 +1,7 @@
 type GraphError = { httpStatus: number | null, code: number | null }
 type GraphResult<T> = { ok: true, value: T } | { ok: false, error: GraphError }
 type GraphList<T> = { data?: T[], paging?: { next?: string } }
+type CoexistencePhone = { is_on_biz_app?: boolean, platform_type?: string }
 type Subscription = { id?: string, whatsapp_business_api_data?: { id?: string } }
 type TokenData = { app_id?: string, is_valid?: boolean, expires_at?: number, scopes?: string[], granular_scopes?: {scope?: string, target_ids?: (string | number)[]}[], error?: { code?: number } }
 type ConnectionConfig = { whatsappBusinessAccountId: string | number, whatsappAppId: string | number, whatsappPhoneNumberId: string | number, whatsappAppSecret: string, whatsappAccessToken: string }
@@ -17,8 +18,8 @@ const numericCode = (value: unknown) => typeof value === 'number' && Number.isSa
 
 // No raw response bodies, authorization headers, secret values or URL queries
 // are returned to the admin or logged.
-async function graphRequest<T>(path: string, token: string, method: 'GET' | 'POST' = 'GET', query?: Record<string, string>): Promise<GraphResult<T>> {
-  const url = new URL(graph + '/' + path)
+async function graphRequest<T>(path: string, token: string, method: 'GET' | 'POST' = 'GET', query?: Record<string, string>, graphBase = graph): Promise<GraphResult<T>> {
+  const url = new URL(graphBase + '/' + path)
   for (const [key, value] of Object.entries(query ?? {})) url.searchParams.set(key, value)
   try {
     const response = await fetch(url, {
@@ -50,7 +51,7 @@ export async function inspectWhatsAppConnection(config: ConnectionConfig) {
   const configured = numericId(wabaId) && numericId(appId) && numericId(phoneNumberId)
     && Boolean(config.whatsappAccessToken && config.whatsappAppSecret)
   const unavailable = { ok: false as const, error: { httpStatus: null, code: null } }
-  const [debug, phones, sandboxPhones, phoneDetails, subscriptions] = configured ? await Promise.all([
+  const [debug, phones, sandboxPhones, phoneDetails, subscriptions, coexistencePhone] = configured ? await Promise.all([
     graphRequest<{ data?: TokenData }>('debug_token', appId + '|' + config.whatsappAppSecret, 'GET', { input_token: config.whatsappAccessToken }),
     graphRequest<GraphList<{ id?: string }>>(wabaId + '/phone_numbers', config.whatsappAccessToken, 'GET', { fields: 'id', limit: '100' }),
     graphRequest<GraphList<{ id?: string }>>(wabaId + '/phone_numbers', config.whatsappAccessToken, 'GET', {
@@ -59,7 +60,8 @@ export async function inspectWhatsAppConnection(config: ConnectionConfig) {
     }),
     graphRequest<{ id?: string }>(phoneNumberId, config.whatsappAccessToken, 'GET', { fields: 'id' }),
     graphRequest<GraphList<Subscription>>(wabaId + '/subscribed_apps', config.whatsappAccessToken),
-  ]) : [unavailable, unavailable, unavailable, unavailable, unavailable] as const
+    graphRequest<CoexistencePhone>(phoneNumberId, config.whatsappAccessToken, 'GET', { fields: 'is_on_biz_app,platform_type' }, 'https://graph.facebook.com/v27.0'),
+  ]) : [unavailable, unavailable, unavailable, unavailable, unavailable, unavailable] as const
   const token = debug.ok ? debug.value.data : undefined
   const tokenValid = typeof token?.is_valid === 'boolean' ? token.is_valid : null
   const tokenAppMatches = token?.app_id ? normalizeId(token.app_id) === appId : null
@@ -78,11 +80,15 @@ export async function inspectWhatsAppConnection(config: ConnectionConfig) {
     .filter(scope => scope?.scope === 'whatsapp_business_management' || scope?.scope === 'whatsapp_business_messaging')
     .flatMap(scope => Array.isArray(scope.target_ids) ? scope.target_ids.map(normalizeId).filter(numericId) : []))]
   const appSubscribed = containsId<Subscription>(subscriptions, item => normalizeId(item?.whatsapp_business_api_data?.id ?? item?.id) === appId)
+  const businessAppConnected = coexistencePhone.ok && typeof coexistencePhone.value.is_on_biz_app === 'boolean' ? coexistencePhone.value.is_on_biz_app : null
+  const cloudApi = coexistencePhone.ok && typeof coexistencePhone.value.platform_type === 'string' ? coexistencePhone.value.platform_type === 'CLOUD_API' : null
+  const coexistence = businessAppConnected === null || cloudApi === null ? null : businessAppConnected && cloudApi
   const canSubscribe = configured && tokenValid === true && tokenAppMatches === true
     && managementPermission === true && phoneLinked === true && appSubscribed === false
   return {
     wabaId, appId, phoneNumberId, configured, tokenValid, tokenAppMatches, managementPermission, messagingPermission,
     phoneLinked, phoneLinkedNormal, phoneLinkedSandbox, phoneAccessible, availablePhoneIds, tokenWabaIds, appSubscribed, canSubscribe,
+    businessAppConnected, cloudApi, coexistence,
     expiresAt: typeof token?.expires_at === 'number' && token.expires_at > 0 ? token.expires_at : null,
     errors: {
       token: debug.ok ? (token?.error ? { httpStatus: null, code: numericCode(token.error.code) } : null) : debug.error,
@@ -90,6 +96,7 @@ export async function inspectWhatsAppConnection(config: ConnectionConfig) {
       sandboxPhones: sandboxPhones.ok ? null : sandboxPhones.error,
       phoneDetails: phoneDetails.ok ? null : phoneDetails.error,
       subscriptions: subscriptions.ok ? null : subscriptions.error,
+      coexistence: coexistencePhone.ok ? null : coexistencePhone.error,
     },
   }
 }

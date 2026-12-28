@@ -83,3 +83,34 @@ test('unsafe numeric runtime IDs are rejected before calling Graph', async (t) =
   assert.equal(result.canSubscribe,false)
   assert.equal(calls,0)
 })
+
+
+test('recognizes coexistence only when both fields are confirmed', async (t) => {
+  t.mock.method(globalThis, 'fetch', async (url: URL) => {
+    if (url.searchParams.get('fields') === 'is_on_biz_app,platform_type') {
+      assert.ok(url.pathname.startsWith('/v27.0/'))
+      return Response.json({is_on_biz_app:true,platform_type:'CLOUD_API'})
+    }
+    return Response.json({data:[]})
+  })
+  const result = await inspectWhatsAppConnection(cfg)
+  assert.equal(result.coexistence,true)
+  assert.equal(result.businessAppConnected,true)
+  assert.equal(result.cloudApi,true)
+})
+test('ordinary Cloud API number is not coexistence', async (t) => {
+  t.mock.method(globalThis,'fetch',async (url:URL) => url.searchParams.get('fields') === 'is_on_biz_app,platform_type' ? Response.json({is_on_biz_app:false,platform_type:'CLOUD_API'}) : Response.json({data:[]}))
+  assert.equal((await inspectWhatsAppConnection(cfg)).coexistence,false)
+})
+test('unsupported coexistence fields do not break existing connection checks', async (t) => {
+  t.mock.method(globalThis,'fetch',async (url:URL) => {
+    if (url.searchParams.get('fields') === 'is_on_biz_app,platform_type') return Response.json({error:{code:100}},{status:400})
+    if (url.pathname.endsWith('debug_token')) return Response.json({data:{is_valid:true,app_id:cfg.whatsappAppId,scopes:['whatsapp_business_management']}})
+    if (url.pathname.endsWith('phone_numbers')) return Response.json({data:[{id:cfg.whatsappPhoneNumberId}]})
+    return Response.json({data:[]})
+  })
+  const result = await inspectWhatsAppConnection(cfg)
+  assert.equal(result.coexistence,null)
+  assert.equal(result.canSubscribe,true)
+  assert.equal(result.errors.coexistence?.code,100)
+})
